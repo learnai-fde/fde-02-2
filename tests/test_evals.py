@@ -33,7 +33,7 @@ def test_evaluate_abstention_quality_on_mixed_cases() -> None:
         ),
     ]
 
-    metrics = evaluate_abstention_quality(cases, answer_with_grounding)
+    metrics = evaluate_abstention_quality(cases, answer_with_grounding, min_support_ratio=0.6)
     assert metrics.total_cases == 2
     assert metrics.answerable_cases == 1
     assert metrics.unanswerable_cases == 1
@@ -64,7 +64,6 @@ def test_evaluate_abstention_quality_detects_hallucinations_and_over_refusal() -
         ),
     ]
 
-    # Responder flips behavior: abstains on answerable query and hallucinates on unanswerable query
     def inverted_responder(query: str, _chunks: list[EvidenceChunk]) -> GroundedResponse:
         if "SLA" in query:
             return GroundedResponse(
@@ -78,7 +77,7 @@ def test_evaluate_abstention_quality_detects_hallucinations_and_over_refusal() -
             claims=[CitedClaim(statement="Call 555-0199", citation_ids=["fake-id"])],
         )
 
-    metrics = evaluate_abstention_quality(cases, inverted_responder)
+    metrics = evaluate_abstention_quality(cases, inverted_responder, min_support_ratio=0.6)
     assert metrics.abstention_precision == pytest.approx(0.0)
     assert metrics.abstention_recall == pytest.approx(0.0)
     assert metrics.hallucinated_answer_rate == pytest.approx(1.0)
@@ -88,6 +87,8 @@ def test_evaluate_abstention_quality_detects_hallucinations_and_over_refusal() -
 def test_evaluate_abstention_quality_empty_cases() -> None:
     metrics = evaluate_abstention_quality([], answer_with_grounding)
     assert metrics.total_cases == 0
+    assert metrics.answerable_cases == 0
+    assert metrics.unanswerable_cases == 0
     assert metrics.abstention_precision == pytest.approx(1.0)
     assert metrics.abstention_recall == pytest.approx(1.0)
     assert metrics.hallucinated_answer_rate == pytest.approx(0.0)
