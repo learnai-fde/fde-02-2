@@ -84,6 +84,16 @@ def test_evaluate_abstention_quality_detects_hallucinations_and_over_refusal() -
     assert metrics.citation_validity_rate == pytest.approx(0.0)
 
 
+def test_evaluate_abstention_quality_rejects_duplicate_case_ids() -> None:
+    chunk = EvidenceChunk(chunk_id="c-1", source_title="Doc", text="Sample text.")
+    dup_cases = [
+        AbstentionEvalCase(case_id="dup-1", query="Q1", chunks=[chunk], answerable=True),
+        AbstentionEvalCase(case_id="dup-1", query="Q2", chunks=[chunk], answerable=False),
+    ]
+    with pytest.raises(ValueError):
+        evaluate_abstention_quality(dup_cases, answer_with_grounding)
+
+
 def test_evaluate_abstention_quality_empty_cases() -> None:
     metrics = evaluate_abstention_quality([], answer_with_grounding)
     assert metrics.total_cases == 0
