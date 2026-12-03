@@ -14,6 +14,13 @@ def _require_finite(value: float, field_name: str) -> float:
     return value
 
 
+def _require_non_blank(value: str, field_name: str) -> str:
+    """Reject strings containing only whitespace."""
+    if not value.strip():
+        raise ValueError(f"{field_name} must not be blank")
+    return value
+
+
 class EvidenceChunk(BaseModel):
     """Retrieved evidence passage available to ground an answer."""
 
@@ -23,6 +30,11 @@ class EvidenceChunk(BaseModel):
     source_title: str = Field(min_length=1)
     text: str = Field(min_length=1)
 
+    @field_validator("chunk_id", "source_title", "text")
+    @classmethod
+    def _validate_non_blank_fields(cls, value: str, info) -> str:
+        return _require_non_blank(value, info.field_name)
+
 
 class CitedClaim(BaseModel):
     """Single factual claim linked to one or more retrieved chunk IDs."""
@@ -31,6 +43,11 @@ class CitedClaim(BaseModel):
 
     statement: str = Field(min_length=1)
     citation_ids: list[str] = Field(min_length=1)
+
+    @field_validator("statement")
+    @classmethod
+    def _validate_statement(cls, value: str) -> str:
+        return _require_non_blank(value, "statement")
 
     @field_validator("citation_ids")
     @classmethod
@@ -52,6 +69,11 @@ class GroundedResponse(BaseModel):
     claims: list[CitedClaim] = Field(default_factory=list)
     abstention_reason: str | None = None
 
+    @field_validator("answer_text")
+    @classmethod
+    def _validate_answer_text(cls, value: str) -> str:
+        return _require_non_blank(value, "answer_text")
+
     @model_validator(mode="after")
     def _validate_abstention_state(self) -> "GroundedResponse":
         if self.abstained:
@@ -68,7 +90,7 @@ class GroundedResponse(BaseModel):
 
 
 class GroundingReport(BaseModel):
-    """Verification report checking citation existence and claim support."""
+    """Verification report checking citation existence, claim support, and answer text."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -86,6 +108,11 @@ class AbstentionEvalCase(BaseModel):
     query: str = Field(min_length=1)
     chunks: list[EvidenceChunk]
     answerable: bool
+
+    @field_validator("case_id", "query")
+    @classmethod
+    def _validate_non_blank(cls, value: str, info) -> str:
+        return _require_non_blank(value, info.field_name)
 
 
 class AbstentionMetrics(BaseModel):
@@ -108,5 +135,13 @@ class AbstentionMetrics(BaseModel):
         "citation_validity_rate",
     )
     @classmethod
-    def _validate_finite_rates(cls, value: float, info) -> float:
-        return _require_finite(value, info.field_name)
+    def _validate_finite_metrics(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("Metric values must be finite")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_case_counts(self) -> "AbstentionMetrics":
+        if self.total_cases != self.answerable_cases + self.unanswerable_cases:
+            raise ValueError("total_cases must equal answerable_cases + unanswerable_cases")
+        return self
