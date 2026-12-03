@@ -44,7 +44,7 @@ def _content_tokens(text: str) -> set[str]:
 
 
 def claim_support_ratio(statement: str, evidence_texts: list[str]) -> float:
-    """Return fraction of statement content tokens present in the cited evidence texts."""
+    """Return heuristic token-overlap ratio of statement tokens in cited evidence texts."""
     claim_tokens = _content_tokens(statement)
     if not claim_tokens:
         return 0.0
@@ -72,9 +72,17 @@ def verify_response_grounding(
     chunks: list[EvidenceChunk],
     min_support_ratio: float = 0.6,
 ) -> GroundingReport:
-    """Verify citation existence and claim-level lexical support against retrieved chunks."""
+    """Verify duplicate-free evidence, citation existence, claim support, and answer_text."""
     if not math.isfinite(min_support_ratio) or not (0.0 <= min_support_ratio <= 1.0):
         raise ValueError("min_support_ratio must be finite and within [0.0, 1.0]")
+
+    seen_chunk_ids: set[str] = set()
+    chunk_map: dict[str, EvidenceChunk] = {}
+    for chunk in chunks:
+        if chunk.chunk_id in seen_chunk_ids:
+            raise ValueError(f"Duplicate chunk_id in evidence chunks: {chunk.chunk_id}")
+        seen_chunk_ids.add(chunk.chunk_id)
+        chunk_map[chunk.chunk_id] = chunk
 
     if response.abstained:
         return GroundingReport(
@@ -83,9 +91,12 @@ def verify_response_grounding(
             missing_citation_ids=[],
         )
 
-    chunk_map = {chunk.chunk_id: chunk for chunk in chunks}
     missing_ids: list[str] = []
     unverified: list[str] = []
+
+    expected_answer_text = render_inline_citations(response.claims).strip()
+    if response.answer_text.strip() != expected_answer_text:
+        unverified.append(response.answer_text)
 
     for claim in response.claims:
         claim_missing = [cid for cid in claim.citation_ids if cid not in chunk_map]
@@ -93,12 +104,13 @@ def verify_response_grounding(
             for cid in claim_missing:
                 if cid not in missing_ids:
                     missing_ids.append(cid)
-            unverified.append(claim.statement)
+            if claim.statement not in unverified:
+                unverified.append(claim.statement)
             continue
 
         cited_texts = [chunk_map[cid].text for cid in claim.citation_ids]
         ratio = claim_support_ratio(claim.statement, cited_texts)
-        if ratio < min_support_ratio:
+        if ratio < min_support_ratio and claim.statement not in unverified:
             unverified.append(claim.statement)
 
     return GroundingReport(
@@ -135,11 +147,18 @@ def answer_with_grounding(
             scored_chunks.append((ratio, chunk.chunk_id, chunk))
 
     if not scored_chunks:
+        searched_sources = ", ".join(sorted({c.source_title for c in chunks})) or "none"
         return GroundedResponse(
             abstained=True,
-            answer_text="Insufficient evidence in retrieved documents to answer this query.",
+            answer_text=(
+                f"Abstaining: no retrieved evidence supports '{query.strip()}' "
+                f"(searched sources: {searched_sources})."
+            ),
             claims=[],
-            abstention_reason="No retrieved chunk met the minimum query support threshold.",
+            abstention_reason=(
+                f"No chunk met min_query_support={min_query_support:.2f} for query "
+                f"'{query.strip()}' across sources: {searched_sources}."
+            ),
         )
 
     scored_chunks.sort(key=lambda item: (-item[0], item[1]))
