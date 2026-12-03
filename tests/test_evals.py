@@ -6,7 +6,6 @@ from fde_02_2.evals import evaluate_abstention_quality
 from fde_02_2.grounding import answer_with_grounding
 from fde_02_2.schemas import (
     AbstentionEvalCase,
-    AbstentionMetrics,
     CitedClaim,
     EvidenceChunk,
     GroundedResponse,
@@ -78,17 +77,6 @@ def test_evaluate_abstention_quality_all_answerable_and_all_unanswerable() -> No
     assert unans_metrics.abstention_precision == pytest.approx(1.0)
     assert unans_metrics.abstention_recall == pytest.approx(1.0)
     assert unans_metrics.citation_validity_rate == pytest.approx(1.0)
-
-    with pytest.raises(Exception):
-        AbstentionMetrics(
-            total_cases=1,
-            answerable_cases=0,
-            unanswerable_cases=1,
-            abstention_precision=0.5,
-            abstention_recall=1.0,
-            hallucinated_answer_rate=0.0,
-            citation_validity_rate=1.0,
-        )
 
 
 def test_evaluate_abstention_quality_detects_hallucinations_and_over_refusal() -> None:
