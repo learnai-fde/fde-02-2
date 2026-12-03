@@ -10,6 +10,7 @@ from fde_02_2.schemas import (
     EvidenceChunk,
     GroundedResponse,
     GroundingReport,
+    _require_non_blank,
 )
 
 _STOPWORDS = {
@@ -142,8 +143,7 @@ def answer_with_grounding(
     max_claims: int = 2,
 ) -> GroundedResponse:
     """Generate a source-linked response or abstain when retrieved chunks lack evidence."""
-    if not query.strip():
-        raise ValueError("query must not be empty")
+    _require_non_blank(query, "query")
     if not math.isfinite(min_query_support) or not (0.0 <= min_query_support <= 1.0):
         raise ValueError("min_query_support must be finite and within [0.0, 1.0]")
     if max_claims < 1:
