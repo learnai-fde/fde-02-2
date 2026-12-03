@@ -141,7 +141,19 @@ class AbstentionMetrics(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _validate_case_counts(self) -> "AbstentionMetrics":
+    def _validate_consistency(self) -> "AbstentionMetrics":
         if self.total_cases != self.answerable_cases + self.unanswerable_cases:
             raise ValueError("total_cases must equal answerable_cases + unanswerable_cases")
+        if self.unanswerable_cases == 0:
+            if not math.isclose(self.abstention_recall, 1.0):
+                raise ValueError("abstention_recall must be 1.0 when unanswerable_cases == 0")
+            if not math.isclose(self.hallucinated_answer_rate, 0.0):
+                raise ValueError(
+                    "hallucinated_answer_rate must be 0.0 when unanswerable_cases == 0"
+                )
+        if self.total_cases == 0:
+            if not math.isclose(self.abstention_precision, 1.0):
+                raise ValueError("abstention_precision must be 1.0 when total_cases == 0")
+            if not math.isclose(self.citation_validity_rate, 1.0):
+                raise ValueError("citation_validity_rate must be 1.0 when total_cases == 0")
         return self
