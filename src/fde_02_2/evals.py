@@ -15,12 +15,23 @@ from fde_02_2.schemas import (
 GroundedResponder = Callable[[str, list[EvidenceChunk]], GroundedResponse]
 
 
+def validate_eval_cases(cases: list[AbstentionEvalCase]) -> None:
+    """Ensure evaluation case_id values are unique."""
+    seen_ids: set[str] = set()
+    for case in cases:
+        if case.case_id in seen_ids:
+            raise ValueError(f"Duplicate case_id in evaluation cases: {case.case_id}")
+        seen_ids.add(case.case_id)
+
+
 def evaluate_abstention_quality(
     cases: list[AbstentionEvalCase],
     responder: GroundedResponder,
     min_support_ratio: float = 0.6,
 ) -> AbstentionMetrics:
     """Measure abstention precision/recall, hallucination rate, and citation validity."""
+    validate_eval_cases(cases)
+
     total_cases = len(cases)
     answerable_cases = sum(1 for c in cases if c.answerable)
     unanswerable_cases = total_cases - answerable_cases
