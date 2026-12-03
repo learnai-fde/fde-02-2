@@ -4,7 +4,11 @@ import math
 import pytest
 from pydantic import ValidationError
 
-from fde_02_2.grounding import answer_with_grounding, verify_response_grounding
+from fde_02_2.grounding import (
+    answer_with_grounding,
+    render_abstention_text,
+    verify_response_grounding,
+)
 from fde_02_2.schemas import (
     AbstentionMetrics,
     CitedClaim,
@@ -13,12 +17,12 @@ from fde_02_2.schemas import (
 )
 
 
-def test_answer_with_grounding_emits_citations_and_passes_verification() -> None:
+def test_answer_with_grounding_preserves_full_chunk_text_and_citations() -> None:
     chunks = [
         EvidenceChunk(
             chunk_id="sec-1",
             source_title="Security Policy",
-            text="API tokens expire every 24 hours and require rotation.",
+            text="TLS v1.3 is required; tokens expire every 24 hours.",
         ),
         EvidenceChunk(
             chunk_id="bill-1",
@@ -27,11 +31,12 @@ def test_answer_with_grounding_emits_citations_and_passes_verification() -> None
         ),
     ]
 
-    response = answer_with_grounding("When do API tokens expire?", chunks)
+    response = answer_with_grounding("When do TLS tokens expire?", chunks)
     assert response.abstained is False
     assert response.abstention_reason is None
     assert "[sec-1]" in response.answer_text
     assert len(response.claims) == 1
+    assert response.claims[0].statement == "TLS v1.3 is required; tokens expire every 24 hours."
     assert response.claims[0].citation_ids == ["sec-1"]
 
     report = verify_response_grounding(response, chunks)
@@ -40,7 +45,7 @@ def test_answer_with_grounding_emits_citations_and_passes_verification() -> None
     assert report.unverified_claims == []
 
 
-def test_answer_with_grounding_abstains_when_evidence_is_missing() -> None:
+def test_answer_with_grounding_abstains_and_verifies_consistent_abstention_text() -> None:
     chunks = [
         EvidenceChunk(
             chunk_id="bill-1",
@@ -53,10 +58,21 @@ def test_answer_with_grounding_abstains_when_evidence_is_missing() -> None:
     assert response.abstained is True
     assert response.claims == []
     assert response.abstention_reason is not None
-    assert "Billing FAQ" in response.abstention_reason
+    assert "Billing FAQ" in response.answer_text
 
     report = verify_response_grounding(response, chunks)
     assert report.is_grounded is True
+
+    mismatched_abstention = GroundedResponse(
+        abstained=True,
+        answer_text="Abstaining for an unrelated reason.",
+        claims=[],
+        abstention_reason=response.abstention_reason,
+    )
+    bad_report = verify_response_grounding(mismatched_abstention, chunks)
+    assert bad_report.is_grounded is False
+    assert bad_report.unverified_claims == ["Abstaining for an unrelated reason."]
+    assert render_abstention_text("Missing policy", chunks).startswith("Abstaining (Missing policy")
 
 
 def test_verify_grounding_detects_fabricated_citations_unsupported_and_extra_text() -> None:
@@ -129,7 +145,7 @@ def test_verify_grounding_rejects_duplicate_evidence_ids() -> None:
         verify_response_grounding(resp, dup_chunks)
 
 
-def test_schema_invariants_and_metric_finite_checks() -> None:
+def test_schema_invariants_and_metric_consistency() -> None:
     with pytest.raises(ValidationError):
         GroundedResponse(
             abstained=True,
@@ -154,6 +170,16 @@ def test_schema_invariants_and_metric_finite_checks() -> None:
             unanswerable_cases=0,
             abstention_precision=1.0,
             abstention_recall=1.0,
+            hallucinated_answer_rate=0.0,
+            citation_validity_rate=1.0,
+        )
+    with pytest.raises(ValidationError):
+        AbstentionMetrics(
+            total_cases=10,
+            answerable_cases=10,
+            unanswerable_cases=0,
+            abstention_precision=1.0,
+            abstention_recall=0.2,
             hallucinated_answer_rate=0.0,
             citation_validity_rate=1.0,
         )
