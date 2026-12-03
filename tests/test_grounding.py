@@ -1,10 +1,16 @@
 """Tests for inline citations, grounding verification, and abstention behavior."""
 
+import math
 import pytest
 from pydantic import ValidationError
 
 from fde_02_2.grounding import answer_with_grounding, verify_response_grounding
-from fde_02_2.schemas import CitedClaim, EvidenceChunk, GroundedResponse
+from fde_02_2.schemas import (
+    AbstentionMetrics,
+    CitedClaim,
+    EvidenceChunk,
+    GroundedResponse,
+)
 
 
 def test_answer_with_grounding_emits_citations_and_passes_verification() -> None:
@@ -47,12 +53,13 @@ def test_answer_with_grounding_abstains_when_evidence_is_missing() -> None:
     assert response.abstained is True
     assert response.claims == []
     assert response.abstention_reason is not None
+    assert "Billing FAQ" in response.abstention_reason
 
     report = verify_response_grounding(response, chunks)
     assert report.is_grounded is True
 
 
-def test_verify_grounding_detects_fabricated_citations_and_unsupported_claims() -> None:
+def test_verify_grounding_detects_fabricated_citations_unsupported_and_extra_text() -> None:
     chunks = [
         EvidenceChunk(
             chunk_id="doc-1",
@@ -88,12 +95,41 @@ def test_verify_grounding_detects_fabricated_citations_and_unsupported_claims() 
     rep_unsup = verify_response_grounding(unsupported, chunks)
     assert rep_unsup.is_grounded is False
     assert rep_unsup.missing_citation_ids == []
-    assert rep_unsup.unverified_claims == [
-        "Database backups run every Sunday at midnight"
+    assert "Database backups run every Sunday at midnight" in rep_unsup.unverified_claims
+
+    extra_prose = GroundedResponse(
+        abstained=False,
+        answer_text=(
+            "Restart the worker queue when memory usage exceeds 85 percent [doc-1]. "
+            "Unverified extra note."
+        ),
+        claims=[
+            CitedClaim(
+                statement="Restart the worker queue when memory usage exceeds 85 percent",
+                citation_ids=["doc-1"],
+            )
+        ],
+    )
+    rep_extra = verify_response_grounding(extra_prose, chunks)
+    assert rep_extra.is_grounded is False
+    assert extra_prose.answer_text in rep_extra.unverified_claims
+
+
+def test_verify_grounding_rejects_duplicate_evidence_ids() -> None:
+    dup_chunks = [
+        EvidenceChunk(chunk_id="c-1", source_title="Doc A", text="First text."),
+        EvidenceChunk(chunk_id="c-1", source_title="Doc B", text="Second text."),
     ]
+    resp = GroundedResponse(
+        abstained=False,
+        answer_text="First text [c-1].",
+        claims=[CitedClaim(statement="First text", citation_ids=["c-1"])],
+    )
+    with pytest.raises(ValueError):
+        verify_response_grounding(resp, dup_chunks)
 
 
-def test_grounded_response_schema_invariants() -> None:
+def test_schema_invariants_and_metric_finite_checks() -> None:
     with pytest.raises(ValidationError):
         GroundedResponse(
             abstained=True,
@@ -108,4 +144,27 @@ def test_grounded_response_schema_invariants() -> None:
             claims=[],
         )
     with pytest.raises(ValidationError):
+        CitedClaim(statement="   ", citation_ids=["c-1"])
+    with pytest.raises(ValidationError):
         CitedClaim(statement="Duplicate tag", citation_ids=["c-1", "c-1"])
+    with pytest.raises(ValidationError):
+        AbstentionMetrics(
+            total_cases=2,
+            answerable_cases=1,
+            unanswerable_cases=0,
+            abstention_precision=1.0,
+            abstention_recall=1.0,
+            hallucinated_answer_rate=0.0,
+            citation_validity_rate=1.0,
+        )
+    for bad_val in (math.nan, math.inf, -math.inf):
+        with pytest.raises(ValidationError):
+            AbstentionMetrics(
+                total_cases=0,
+                answerable_cases=0,
+                unanswerable_cases=0,
+                abstention_precision=bad_val,
+                abstention_recall=1.0,
+                hallucinated_answer_rate=0.0,
+                citation_validity_rate=1.0,
+            )
