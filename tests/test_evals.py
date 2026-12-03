@@ -1,0 +1,94 @@
+"""Tests for abstention precision, abstention recall, and citation validity evaluation."""
+
+import pytest
+
+from fde_02_2.evals import evaluate_abstention_quality
+from fde_02_2.grounding import answer_with_grounding
+from fde_02_2.schemas import (
+    AbstentionEvalCase,
+    CitedClaim,
+    EvidenceChunk,
+    GroundedResponse,
+)
+
+
+def test_evaluate_abstention_quality_on_mixed_cases() -> None:
+    chunk_auth = EvidenceChunk(
+        chunk_id="auth-1",
+        source_title="Auth Guide",
+        text="SSO sessions expire after 12 hours of inactivity.",
+    )
+    cases = [
+        AbstentionEvalCase(
+            case_id="c1",
+            query="How long before SSO sessions expire?",
+            chunks=[chunk_auth],
+            answerable=True,
+        ),
+        AbstentionEvalCase(
+            case_id="c2",
+            query="What is the FedRAMP authorization boundary?",
+            chunks=[chunk_auth],
+            answerable=False,
+        ),
+    ]
+
+    metrics = evaluate_abstention_quality(cases, answer_with_grounding)
+    assert metrics.total_cases == 2
+    assert metrics.answerable_cases == 1
+    assert metrics.unanswerable_cases == 1
+    assert metrics.abstention_precision == pytest.approx(1.0)
+    assert metrics.abstention_recall == pytest.approx(1.0)
+    assert metrics.hallucinated_answer_rate == pytest.approx(0.0)
+    assert metrics.citation_validity_rate == pytest.approx(1.0)
+
+
+def test_evaluate_abstention_quality_detects_hallucinations_and_over_refusal() -> None:
+    chunk = EvidenceChunk(
+        chunk_id="c-1",
+        source_title="Notes",
+        text="Service SLA uptime target is 99.9 percent.",
+    )
+    cases = [
+        AbstentionEvalCase(
+            case_id="ans-1",
+            query="What is the SLA uptime target?",
+            chunks=[chunk],
+            answerable=True,
+        ),
+        AbstentionEvalCase(
+            case_id="unans-1",
+            query="What is the on-call phone number?",
+            chunks=[chunk],
+            answerable=False,
+        ),
+    ]
+
+    # Responder flips behavior: abstains on answerable query and hallucinates on unanswerable query
+    def inverted_responder(query: str, _chunks: list[EvidenceChunk]) -> GroundedResponse:
+        if "SLA" in query:
+            return GroundedResponse(
+                abstained=True,
+                answer_text="Refused.",
+                abstention_reason="Over-conservative refusal",
+            )
+        return GroundedResponse(
+            abstained=False,
+            answer_text="Call 555-0199 [fake-id].",
+            claims=[CitedClaim(statement="Call 555-0199", citation_ids=["fake-id"])],
+        )
+
+    metrics = evaluate_abstention_quality(cases, inverted_responder)
+    assert metrics.abstention_precision == pytest.approx(0.0)
+    assert metrics.abstention_recall == pytest.approx(0.0)
+    assert metrics.hallucinated_answer_rate == pytest.approx(1.0)
+    assert metrics.citation_validity_rate == pytest.approx(0.0)
+
+
+def test_evaluate_abstention_quality_empty_cases() -> None:
+    metrics = evaluate_abstention_quality([], answer_with_grounding)
+    assert metrics.total_cases == 0
+    assert metrics.abstention_precision == pytest.approx(1.0)
+    assert metrics.abstention_recall == pytest.approx(1.0)
+    assert metrics.hallucinated_answer_rate == pytest.approx(0.0)
+    assert metrics.citation_validity_rate == pytest.approx(1.0)
