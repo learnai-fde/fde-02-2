@@ -151,6 +151,9 @@ class AbstentionMetrics(BaseModel):
                 raise ValueError(
                     "hallucinated_answer_rate must be 0.0 when unanswerable_cases == 0"
                 )
+        if self.answerable_cases == 0:
+            if not math.isclose(self.abstention_precision, 1.0):
+                raise ValueError("abstention_precision must be 1.0 when answerable_cases == 0")
         if self.total_cases == 0:
             if not math.isclose(self.abstention_precision, 1.0):
                 raise ValueError("abstention_precision must be 1.0 when total_cases == 0")
