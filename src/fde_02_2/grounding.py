@@ -67,12 +67,19 @@ def render_inline_citations(claims: list[CitedClaim]) -> str:
     return " ".join(rendered_parts)
 
 
+def render_abstention_text(reason: str, chunks: list[EvidenceChunk]) -> str:
+    """Format an abstention message consistently with reason and searched sources."""
+    clean_reason = reason.strip().rstrip(".")
+    searched_sources = ", ".join(sorted({c.source_title for c in chunks})) or "none"
+    return f"Abstaining ({clean_reason}; searched sources: {searched_sources})."
+
+
 def verify_response_grounding(
     response: GroundedResponse,
     chunks: list[EvidenceChunk],
     min_support_ratio: float = 0.6,
 ) -> GroundingReport:
-    """Verify duplicate-free evidence, citation existence, claim support, and answer_text."""
+    """Verify duplicate-free evidence, abstention consistency, citations, and claims."""
     if not math.isfinite(min_support_ratio) or not (0.0 <= min_support_ratio <= 1.0):
         raise ValueError("min_support_ratio must be finite and within [0.0, 1.0]")
 
@@ -85,6 +92,14 @@ def verify_response_grounding(
         chunk_map[chunk.chunk_id] = chunk
 
     if response.abstained:
+        reason = (response.abstention_reason or "").strip()
+        expected_abstention_text = render_abstention_text(reason, chunks)
+        if not reason or response.answer_text.strip() != expected_abstention_text:
+            return GroundingReport(
+                is_grounded=False,
+                unverified_claims=[response.answer_text],
+                missing_citation_ids=[],
+            )
         return GroundingReport(
             is_grounded=True,
             unverified_claims=[],
@@ -147,18 +162,15 @@ def answer_with_grounding(
             scored_chunks.append((ratio, chunk.chunk_id, chunk))
 
     if not scored_chunks:
-        searched_sources = ", ".join(sorted({c.source_title for c in chunks})) or "none"
+        reason = (
+            f"No chunk met min_query_support={min_query_support:.2f} for query "
+            f"'{query.strip()}'"
+        )
         return GroundedResponse(
             abstained=True,
-            answer_text=(
-                f"Abstaining: no retrieved evidence supports '{query.strip()}' "
-                f"(searched sources: {searched_sources})."
-            ),
+            answer_text=render_abstention_text(reason, chunks),
             claims=[],
-            abstention_reason=(
-                f"No chunk met min_query_support={min_query_support:.2f} for query "
-                f"'{query.strip()}' across sources: {searched_sources}."
-            ),
+            abstention_reason=reason,
         )
 
     scored_chunks.sort(key=lambda item: (-item[0], item[1]))
@@ -166,10 +178,9 @@ def answer_with_grounding(
 
     claims: list[CitedClaim] = []
     for chunk in selected:
-        first_sentence = chunk.text.split(".")[0].strip() or chunk.text.strip()
         claims.append(
             CitedClaim(
-                statement=first_sentence,
+                statement=chunk.text.strip(),
                 citation_ids=[chunk.chunk_id],
             )
         )
